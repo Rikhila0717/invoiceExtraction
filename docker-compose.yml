@@ -1,0 +1,50 @@
+version: "3.8"
+
+services:
+  # ── n8n workflow engine ─────────────────────────────────────────────────
+  n8n:
+    image: n8nio/n8n:latest
+    ports:
+      - "5678:5678"
+    environment:
+      - N8N_BASIC_AUTH_ACTIVE=true
+      - N8N_BASIC_AUTH_USER=admin
+      - N8N_BASIC_AUTH_PASSWORD=stackbirds
+      - WEBHOOK_URL=http://localhost:5678/
+      - GENERIC_TIMEZONE=UTC
+    volumes:
+      - n8n_data:/home/node/.n8n
+    restart: unless-stopped
+
+  # ── FastAPI invoice processing API ──────────────────────────────────────
+  api:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    ports:
+      - "8000:8000"
+    env_file:
+      - .env
+    volumes:
+      - shared_jobs:/app/output/jobs
+      - ./data:/app/data:ro
+    restart: unless-stopped
+
+  # ── Streamlit dashboard ─────────────────────────────────────────────────
+  streamlit:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    ports:
+      - "8501:8501"
+    env_file:
+      - .env
+    command: ["streamlit", "run", "app.py", "--server.port=8501", "--server.address=0.0.0.0"]
+    volumes:
+      - shared_jobs:/app/output/jobs
+      - ./data:/app/data:ro
+    restart: unless-stopped
+
+volumes:
+  n8n_data:
+  shared_jobs:

@@ -1,0 +1,350 @@
+{
+  "name": "StackBirds Invoice Agent",
+  "nodes": [
+    {
+      "parameters": {
+        "pollTimes": {
+          "item": [{ "mode": "everyMinute" }]
+        },
+        "filters": {
+          "includeSpamTrash": false
+        },
+        "options": {
+          "labelIds": ["PROCESS_INVOICE"]
+        }
+      },
+      "id": "gmail-trigger",
+      "name": "Gmail Trigger (Process Invoice Label)",
+      "type": "n8n-nodes-base.gmailTrigger",
+      "typeVersion": 1,
+      "position": [240, 300],
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "REPLACE_WITH_YOUR_GMAIL_CREDENTIAL_ID",
+          "name": "Gmail account"
+        }
+      },
+      "notes": "Polls Gmail every minute for emails with the 'Process Invoice' label. Create this label in Gmail first."
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "boolean": [],
+          "string": [
+            {
+              "value1": "={{ $json.attachments ? $json.attachments[0]?.mimeType : '' }}",
+              "operation": "isNotEmpty"
+            }
+          ]
+        }
+      },
+      "id": "check-attachment",
+      "name": "Has PDF/Image Attachment?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 1,
+      "position": [480, 300],
+      "notes": "Checks if the email has at least one attachment. If not, sends a 'no attachment found' email."
+    },
+    {
+      "parameters": {
+        "sendTo": "={{ $node['Gmail Trigger (Process Invoice Label)'].json.from.value[0].address }}",
+        "subject": "Invoice Agent: No attachment found",
+        "message": "<h2>No Valid Attachment Found</h2><p>Hi,</p><p>You labeled the email <b>\"{{ $node['Gmail Trigger (Process Invoice Label)'].json.subject }}\"</b> for invoice processing, but I could not find a PDF or image attachment.</p><p>Please check the email and try again.</p><p>— StackBirds Invoice Agent</p>"
+      },
+      "id": "no-attachment-email",
+      "name": "Email: No Attachment",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2,
+      "position": [720, 480],
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "REPLACE_WITH_YOUR_GMAIL_CREDENTIAL_ID",
+          "name": "Gmail account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "messageId": "={{ $node['Gmail Trigger (Process Invoice Label)'].json.id }}",
+        "options": {
+          "attachmentPrefix": "attachment_"
+        }
+      },
+      "id": "download-attachment",
+      "name": "Download Attachment",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2,
+      "position": [720, 180],
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "REPLACE_WITH_YOUR_GMAIL_CREDENTIAL_ID",
+          "name": "Gmail account"
+        }
+      },
+      "notes": "Downloads the email message with its binary attachment data."
+    },
+    {
+      "parameters": {
+        "sendTo": "={{ $node['Gmail Trigger (Process Invoice Label)'].json.from.value[0].address }}",
+        "subject": "Invoice Agent: Confirm processing of {{ $node['Gmail Trigger (Process Invoice Label)'].json.attachments[0].filename }}",
+        "message": "<h2>Invoice Processing Confirmation</h2><p>Hi,</p><p>I found <b>{{ $node['Gmail Trigger (Process Invoice Label)'].json.attachments[0].filename }}</b> attached to your email <b>\"{{ $node['Gmail Trigger (Process Invoice Label)'].json.subject }}\"</b>.</p><p>Are you sure you want me to extract and process this invoice?</p><p><a href=\"{{ $node['Wait for Confirmation'].parameter.webhookUrl }}?confirm=yes\" style=\"display:inline-block;padding:12px 24px;background:#4F46E5;color:white;text-decoration:none;border-radius:8px;font-weight:bold;margin-right:12px;\">✅ Yes, Process It</a> <a href=\"{{ $node['Wait for Confirmation'].parameter.webhookUrl }}?confirm=no\" style=\"display:inline-block;padding:12px 24px;background:#991B1B;color:white;text-decoration:none;border-radius:8px;font-weight:bold;\">❌ Cancel</a></p><p style=\"color:#64748B;font-size:0.85rem;\">This link expires in 24 hours.</p><p>— StackBirds Invoice Agent</p>"
+      },
+      "id": "send-confirmation-email",
+      "name": "Email: Confirm Processing?",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2,
+      "position": [960, 180],
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "REPLACE_WITH_YOUR_GMAIL_CREDENTIAL_ID",
+          "name": "Gmail account"
+        }
+      },
+      "notes": "Sends the double-confirmation email with Confirm/Cancel buttons (webhook links)."
+    },
+    {
+      "parameters": {
+        "httpMethod": "GET",
+        "path": "confirm-invoice",
+        "responseMode": "responseNode",
+        "options": {
+          "timeout": 86400
+        }
+      },
+      "id": "wait-for-confirmation",
+      "name": "Wait for Confirmation",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 1,
+      "position": [1200, 180],
+      "webhookId": "confirm-invoice",
+      "notes": "Waits up to 24 hours for the user to click Confirm or Cancel in the email."
+    },
+    {
+      "parameters": {
+        "respondWith": "text",
+        "responseBody": "<html><body style='font-family:sans-serif;text-align:center;padding:4rem;'><h1>✅ Received!</h1><p>Your response has been recorded. You can close this tab.</p></body></html>",
+        "options": {
+          "responseHeaders": {
+            "entries": [{ "name": "Content-Type", "value": "text/html" }]
+          }
+        }
+      },
+      "id": "respond-to-webhook",
+      "name": "Respond to Webhook",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1,
+      "position": [1440, 180]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "string": [
+            {
+              "value1": "={{ $node['Wait for Confirmation'].json.query.confirm }}",
+              "value2": "yes"
+            }
+          ]
+        }
+      },
+      "id": "check-confirmed",
+      "name": "User Confirmed?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 1,
+      "position": [1680, 180],
+      "notes": "Routes to the pipeline API if confirmed, or sends a cancellation email if declined."
+    },
+    {
+      "parameters": {
+        "sendTo": "={{ $node['Gmail Trigger (Process Invoice Label)'].json.from.value[0].address }}",
+        "subject": "Invoice Agent: Processing cancelled",
+        "message": "<h2>Processing Cancelled</h2><p>No worries — I have not processed the invoice from <b>\"{{ $node['Gmail Trigger (Process Invoice Label)'].json.subject }}\"</b>.</p><p>— StackBirds Invoice Agent</p>"
+      },
+      "id": "cancelled-email",
+      "name": "Email: Cancelled",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2,
+      "position": [1920, 360],
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "REPLACE_WITH_YOUR_GMAIL_CREDENTIAL_ID",
+          "name": "Gmail account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://api:8000/api/process",
+        "sendBody": true,
+        "contentType": "multipart-form-data",
+        "bodyParameters": {
+          "parameters": [
+            {
+              "parameterType": "formBinaryData",
+              "name": "file",
+              "inputDataFieldName": "attachment_0"
+            },
+            {
+              "name": "user_email",
+              "value": "={{ $node['Gmail Trigger (Process Invoice Label)'].json.from.value[0].address }}"
+            },
+            {
+              "name": "email_subject",
+              "value": "={{ $node['Gmail Trigger (Process Invoice Label)'].json.subject }}"
+            }
+          ]
+        },
+        "options": {
+          "timeout": 120000
+        }
+      },
+      "id": "call-pipeline",
+      "name": "Call Pipeline API",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4,
+      "position": [1920, 60],
+      "notes": "Sends the downloaded PDF to our FastAPI /api/process endpoint. The API runs extraction, validation, comparison, and decision."
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "string": [
+            {
+              "value1": "={{ $json.status }}",
+              "value2": "INVALID"
+            }
+          ]
+        }
+      },
+      "id": "check-invalid",
+      "name": "Invoice Valid?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 1,
+      "position": [2160, 60],
+      "notes": "Routes INVALID invoices to an error email, valid ones to the result email."
+    },
+    {
+      "parameters": {
+        "sendTo": "={{ $node['Gmail Trigger (Process Invoice Label)'].json.from.value[0].address }}",
+        "subject": "Invoice Agent: Invalid document — {{ $node['Gmail Trigger (Process Invoice Label)'].json.attachments[0].filename }}",
+        "message": "<h2>⚠️ Invalid Invoice</h2><p>The attachment <b>{{ $node['Gmail Trigger (Process Invoice Label)'].json.attachments[0].filename }}</b> from email <b>\"{{ $node['Gmail Trigger (Process Invoice Label)'].json.subject }}\"</b> does not appear to be a valid invoice.</p><p><b>Reasons:</b></p><ul>{{ $json.result.decision.flags.map(f => '<li>' + f + '</li>').join('') }}</ul><p>Please verify the attachment and try again.</p><p>— StackBirds Invoice Agent</p>"
+      },
+      "id": "invalid-email",
+      "name": "Email: Invalid Invoice",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2,
+      "position": [2400, 180],
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "REPLACE_WITH_YOUR_GMAIL_CREDENTIAL_ID",
+          "name": "Gmail account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "sendTo": "={{ $node['Gmail Trigger (Process Invoice Label)'].json.from.value[0].address }}",
+        "subject": "Invoice Agent: {{ $json.status }} — {{ $node['Gmail Trigger (Process Invoice Label)'].json.attachments[0].filename }}",
+        "message": "<h2>Invoice Processing Complete</h2><p>The invoice <b>{{ $node['Gmail Trigger (Process Invoice Label)'].json.attachments[0].filename }}</b> has been processed.</p><table style='border-collapse:collapse;font-family:sans-serif;'><tr><td style='padding:8px;font-weight:bold;'>Status:</td><td style='padding:8px;'><span style='background:{{ $json.status === \"APPROVED\" ? \"#D1FAE5\" : \"#FEE2E2\" }};color:{{ $json.status === \"APPROVED\" ? \"#065F46\" : \"#991B1B\" }};padding:4px 12px;border-radius:999px;font-weight:700;'>{{ $json.status }}</span></td></tr><tr><td style='padding:8px;font-weight:bold;'>Vendor:</td><td style='padding:8px;'>{{ $json.result.extracted_data.vendor_name }}</td></tr><tr><td style='padding:8px;font-weight:bold;'>Total:</td><td style='padding:8px;'>${{ $json.result.extracted_data.total }}</td></tr><tr><td style='padding:8px;font-weight:bold;'>Vendor Confidence:</td><td style='padding:8px;'>{{ Math.round($json.result.vendor_match.confidence * 100) }}%</td></tr></table><p><a href='http://localhost:8501/?job_id={{ $json.job_id }}' style='display:inline-block;padding:12px 24px;background:#4F46E5;color:white;text-decoration:none;border-radius:8px;font-weight:bold;margin-top:12px;'>📊 View Full Dashboard</a></p><p style='color:#64748B;font-size:0.85rem;margin-top:16px;'>{{ $json.result.decision.reasoning }}</p><p>— StackBirds Invoice Agent</p>"
+      },
+      "id": "result-email",
+      "name": "Email: Result + Dashboard Link",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2,
+      "position": [2400, -60],
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "REPLACE_WITH_YOUR_GMAIL_CREDENTIAL_ID",
+          "name": "Gmail account"
+        }
+      },
+      "notes": "Sends the final result email with status badge, key metrics, and a link to the Streamlit dashboard."
+    },
+    {
+      "parameters": {
+        "messageId": "={{ $node['Gmail Trigger (Process Invoice Label)'].json.id }}",
+        "labelIds": ["PROCESS_INVOICE"],
+        "action": "remove"
+      },
+      "id": "remove-label",
+      "name": "Remove 'Process Invoice' Label",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2,
+      "position": [2640, 60],
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "REPLACE_WITH_YOUR_GMAIL_CREDENTIAL_ID",
+          "name": "Gmail account"
+        }
+      },
+      "notes": "Removes the trigger label so this email is not re-processed on the next poll."
+    }
+  ],
+  "connections": {
+    "Gmail Trigger (Process Invoice Label)": {
+      "main": [
+        [{ "node": "Has PDF/Image Attachment?", "type": "main", "index": 0 }]
+      ]
+    },
+    "Has PDF/Image Attachment?": {
+      "main": [
+        [{ "node": "Download Attachment", "type": "main", "index": 0 }],
+        [{ "node": "Email: No Attachment", "type": "main", "index": 0 }]
+      ]
+    },
+    "Download Attachment": {
+      "main": [
+        [{ "node": "Email: Confirm Processing?", "type": "main", "index": 0 }]
+      ]
+    },
+    "Email: Confirm Processing?": {
+      "main": [
+        [{ "node": "Wait for Confirmation", "type": "main", "index": 0 }]
+      ]
+    },
+    "Wait for Confirmation": {
+      "main": [
+        [{ "node": "Respond to Webhook", "type": "main", "index": 0 }]
+      ]
+    },
+    "Respond to Webhook": {
+      "main": [
+        [{ "node": "User Confirmed?", "type": "main", "index": 0 }]
+      ]
+    },
+    "User Confirmed?": {
+      "main": [
+        [{ "node": "Call Pipeline API", "type": "main", "index": 0 }],
+        [{ "node": "Email: Cancelled", "type": "main", "index": 0 }]
+      ]
+    },
+    "Call Pipeline API": {
+      "main": [
+        [{ "node": "Invoice Valid?", "type": "main", "index": 0 }]
+      ]
+    },
+    "Invoice Valid?": {
+      "main": [
+        [{ "node": "Email: Invalid Invoice", "type": "main", "index": 0 }],
+        [{ "node": "Email: Result + Dashboard Link", "type": "main", "index": 0 }]
+      ]
+    },
+    "Email: Invalid Invoice": {
+      "main": [
+        [{ "node": "Remove 'Process Invoice' Label", "type": "main", "index": 0 }]
+      ]
+    },
+    "Email: Result + Dashboard Link": {
+      "main": [
+        [{ "node": "Remove 'Process Invoice' Label", "type": "main", "index": 0 }]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "tags": [
+    { "name": "invoice-agent" },
+    { "name": "gmail" }
+  ]
+}
